@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 pub const GAME: &str = "26.3";
 pub const NAME: &str = "CxVisuals";
+pub const JAVA_MAJOR: u32 = 25;
+pub const JAVA_COMPONENT: &str = "java-runtime-epsilon";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -99,6 +101,21 @@ pub fn from_cloud(http: &Http, ep: &Endpoints, paths: &Paths, game: &str) -> Res
         requires: if m.requires.is_empty() { default_requires() } else { m.requires },
         local: false,
     })
+}
+
+pub fn legacy_api_job(http: &Http, ep: &Endpoints, paths: &Paths, version: &str) -> Result<Job, String> {
+    if version.is_empty() || !version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+')) {
+        return Err(format!("{version} is not a Legacy Fabric API version"));
+    }
+    let file = format!("legacy-fabric-api-{version}.jar");
+    let url = format!(
+        "{}/net/legacyfabric/legacy-fabric-api/legacy-fabric-api/{}/legacy-fabric-api-{}.jar",
+        ep.legacy_fabric_maven.trim_end_matches('/'),
+        version.replace('+', "%2B"),
+        version.replace('+', "%2B")
+    );
+    let sha1 = http.text(&format!("{url}.sha1")).ok().and_then(|t| t.split_whitespace().next().map(str::to_ascii_lowercase));
+    Ok(Job::new(url, paths.managed("legacy-fabric-api").join(file)).sha1(sha1.as_deref()))
 }
 
 pub fn from_jar(jar: PathBuf) -> Result<Client, String> {

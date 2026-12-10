@@ -155,7 +155,10 @@ pub fn prepare(req: &Request, progress: &Progress, stage: &dyn Fn(Stage)) -> Res
         return Err(format!("{} is made for Minecraft {}, this profile uses {game}. Switch the version or turn {} off.", c.name, c.minecraft, c.name));
     }
 
-    let base = meta::version(http, paths, manifest.as_ref(), &game)?;
+    let mut base = meta::version(http, paths, manifest.as_ref(), &game)?;
+    if client.is_some() && fabric::is_legacy_game(&game) && base.java_major() < client::JAVA_MAJOR {
+        base.java_version = Some(meta::JavaVersion { component: Some(client::JAVA_COMPONENT.into()), major_version: client::JAVA_MAJOR });
+    }
     let version = if profile.vanilla { base } else { with_loader(req, base, &game, client.as_ref(), progress, stage)? };
 
     let env = Env::current();
@@ -192,6 +195,13 @@ pub fn prepare(req: &Request, progress: &Progress, stage: &dyn Fn(Stage)) -> Res
         }
         for need in &client.requires {
             if present.contains(&need.project) {
+                continue;
+            }
+            if need.project == "legacy-fabric-api" {
+                let version = need.version.as_deref().ok_or("the CxVisuals build names no Legacy Fabric API version")?;
+                let job = client::legacy_api_job(http, ep, paths, version)?;
+                mods.push(job.path.clone());
+                jobs.push(job);
                 continue;
             }
             let list = modrinth::versions(http, ep, paths, &need.project, &game, Loader::Fabric.id())?;

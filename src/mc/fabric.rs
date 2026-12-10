@@ -34,9 +34,18 @@ pub fn compare(a: &str, b: &str) -> Ordering {
     Ordering::Equal
 }
 
-fn meta_base(ep: &Endpoints, flavor: Loader) -> &str {
+pub fn is_legacy_game(game: &str) -> bool {
+    let mut parts = game.split('.').map(|p| p.parse::<u32>());
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(Ok(1)), Some(Ok(minor)), patch) => minor < 13 || (minor == 13 && matches!(patch, None | Some(Ok(0..=2)))),
+        _ => false,
+    }
+}
+
+fn meta_base<'a>(ep: &'a Endpoints, flavor: Loader, game: &str) -> &'a str {
     match flavor {
         Loader::Quilt => ep.quilt_meta.trim_end_matches('/'),
+        _ if is_legacy_game(game) => ep.legacy_fabric_meta.trim_end_matches('/'),
         _ => ep.fabric_meta.trim_end_matches('/'),
     }
 }
@@ -49,7 +58,7 @@ fn is_stable(entry: &LoaderEntry, flavor: Loader) -> bool {
 }
 
 pub fn latest_loader(http: &Http, ep: &Endpoints, paths: &Paths, flavor: Loader, game: &str, minimum: Option<&str>) -> Result<String, String> {
-    let url = format!("{}/versions/loader/{game}", meta_base(ep, flavor));
+    let url = format!("{}/versions/loader/{game}", meta_base(ep, flavor, game));
     let list: Vec<LoaderEntry> = cached_json(http, &url, &paths.meta().join(flavor.id()).join(format!("loaders-{game}.json")))?;
     let fits = |l: &&LoaderEntry| minimum.is_none_or(|m| compare(&l.loader.version, m) != Ordering::Less);
     list.iter()
@@ -67,7 +76,7 @@ pub fn profile(http: &Http, ep: &Endpoints, paths: &Paths, flavor: Loader, game:
             return Ok(v);
         }
     }
-    let url = format!("{}/versions/loader/{game}/{loader}/profile/json", meta_base(ep, flavor));
+    let url = format!("{}/versions/loader/{game}/{loader}/profile/json", meta_base(ep, flavor, game));
     let text = http.text(&url)?;
     let v: Version = serde_json::from_str(&text).map_err(|e| format!("unexpected {} profile ({e})", flavor.label()))?;
     let _ = write_atomic(&cache, text.as_bytes());
@@ -77,6 +86,12 @@ pub fn profile(http: &Http, ep: &Endpoints, paths: &Paths, flavor: Loader, game:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_games_are_the_ones_before_fabric_proper() {
+        assert!(is_legacy_game("1.8.9") && is_legacy_game("1.12.2") && is_legacy_game("1.13.2") && is_legacy_game("1.13"));
+        assert!(!is_legacy_game("1.14") && !is_legacy_game("1.21.11") && !is_legacy_game("26.3") && !is_legacy_game("1.13.3"));
+    }
 
     #[test]
     fn compares_versions() {
