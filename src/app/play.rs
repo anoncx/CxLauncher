@@ -332,7 +332,7 @@ impl App {
         ui.set_client_version(self.info.version.clone().into());
         let game = self.game_of(&profile);
         ui.set_loader_label(self.loader_label(&profile, &game).into());
-        ui.set_loader_name(if profile.vanilla { "Vanilla" } else { profile.loader().label() }.into());
+        ui.set_loader_name(if profile.vanilla { "Vanilla" } else { profile.loader().label_for(&game) }.into());
         ui.set_game_version(game.into());
         ui.set_mod_count(crate::install::jars(&crate::install::mods_dir(&self.core.paths, &profile.id)).len() as i32);
         ui.set_online(self.info.online);
@@ -360,6 +360,7 @@ impl App {
             };
             let (name, version, game, minimum, notes) = found.unwrap_or_default();
             let game = if game.is_empty() { client::GAME.to_string() } else { game };
+            let automatic = if local.is_empty() { client::GAME.to_string() } else { game.clone() };
             let loader = fabric::latest_loader(&core.http, &core.ep, &core.paths, Loader::Fabric, &game, minimum.as_deref()).unwrap_or_default();
             let manifest = crate::mc::meta::manifest(&core.http, &core.ep, &core.paths).unwrap_or_default();
             let releases: Vec<String> = manifest.releases().map(|v| v.id.clone()).collect();
@@ -368,7 +369,7 @@ impl App {
             later(move |app| {
                 app.info.name = name;
                 app.info.version = version;
-                app.info.client_game = game.clone();
+                app.info.client_game = automatic;
                 if !loader.is_empty() {
                     app.info.loaders.insert(game, loader);
                 }
@@ -396,8 +397,8 @@ impl App {
         let loader = profile.loader();
         let known = (loader == Loader::Fabric).then(|| self.info.loaders.get(game).cloned()).flatten();
         match Some(profile.loader.trim().to_string()).filter(|l| !l.is_empty()).or(known) {
-            Some(v) => format!("{} {v}", loader.label()),
-            None => loader.label().into(),
+            Some(v) => format!("{} {v}", loader.label_for(game)),
+            None => loader.label_for(game).into(),
         }
     }
 

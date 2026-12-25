@@ -32,6 +32,13 @@ impl Loader {
         }
     }
 
+    pub fn label_for(self, game: &str) -> &'static str {
+        if self == Loader::Fabric && super::fabric::is_legacy_game(game) {
+            return "Legacy Fabric";
+        }
+        self.label()
+    }
+
     pub fn pack_key(self) -> &'static str {
         match self {
             Loader::Fabric => "fabric-loader",
@@ -53,6 +60,14 @@ impl Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_legacy_fabric_only_for_old_games() {
+        assert_eq!(Loader::Fabric.label_for("1.8.9"), "Legacy Fabric");
+        assert_eq!(Loader::Fabric.label_for("1.21.11"), "Fabric");
+        assert_eq!(Loader::Fabric.label_for(""), "Fabric");
+        assert_eq!(Loader::Forge.label_for("1.8.9"), "Forge");
+    }
 
     #[test]
     fn round_trips_ids() {

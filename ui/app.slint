@@ -57,6 +57,7 @@ export component AppWindow inherits Window {
     in property <string> loader-name;
     in property <int> mod-count;
     in property <string> client-game;
+    in property <bool> legacy-game;
     in property <string> client-fit-game;
     in property <bool> client-fit;
     in property <bool> client-on: true;
@@ -468,6 +469,7 @@ export component AppWindow inherits Window {
         versions: root.versions;
         profile-javas: root.profile-javas;
         client-game: root.client-game;
+        legacy-game: root.legacy-game;
         client-fit-game: root.client-fit-game;
         client-fit: root.client-fit;
         icon: root.edit-icon;

@@ -58,7 +58,8 @@ Play page. The editor has two tabs.
 Minecraft version (Automatic or any release or snapshot), loader (Fabric, Quilt, Forge,
 NeoForge or Vanilla), a pinned loader version, Java runtime, a server to join on launch, and the optional CxVisuals
 switch. Builds of CxVisuals exist for several Minecraft versions and the launcher downloads the one that matches the
-profile. Minecraft 1.13.2 and older, such as 1.8.9, use Legacy Fabric: the launcher takes the loader from
+profile. Minecraft 1.13.2 and older, such as 1.8.9, use Legacy Fabric, and the Fabric option is
+named Legacy Fabric for them: the launcher takes the loader from
 `meta.legacyfabric.net`, the Legacy Fabric API from `repo.legacyfabric.net`, and runs the game on Java 25 because the
 mod needs it.
 

@@ -325,6 +325,7 @@ export component ProfileSheet inherits Sheet {
     in property <[VersionItem]> versions;
     in property <[Command]> profile-javas;
     in property <string> client-game;
+    in property <bool> legacy-game;
     in property <string> client-fit-game;
     in property <bool> client-fit;
     in property <[WorldItem]> worlds;
@@ -344,8 +345,9 @@ export component ProfileSheet inherits Sheet {
     property <string> game: data.game;
     property <bool> vanilla: data.vanilla;
     property <string> kind: data.kind;
+    property <string> fabric-name: root.legacy-game ? "Legacy Fabric" : "Fabric";
     property <bool> client-ok: !root.vanilla && root.kind == "fabric";
-    property <string> loader-name: root.kind == "quilt" ? "Quilt" : root.kind == "forge" ? "Forge" : root.kind == "neoforge" ? "NeoForge" : "Fabric";
+    property <string> loader-name: root.kind == "quilt" ? "Quilt" : root.kind == "forge" ? "Forge" : root.kind == "neoforge" ? "NeoForge" : root.fabric-name;
     property <bool> client: data.client;
     property <bool> fits: root.game == "" || root.client-fit-game != root.game || root.client-fit;
     property <string> server: data.server;
@@ -364,7 +366,7 @@ export component ProfileSheet inherits Sheet {
     property <string> notes: data.notes;
     property <string> group: data.group;
 
-    card-width: 480px;
+    card-width: 520px;
 
     SheetTitle {
         text: root.data.id == "" ? "New profile" : "Edit profile";
@@ -516,9 +518,9 @@ export component ProfileSheet inherits Sheet {
         }
 
         Segmented {
-            items: ["Fabric", "Quilt", "Forge", "NeoForge", "Vanilla"];
+            items: [root.fabric-name, "Quilt", "Forge", "NeoForge", "Vanilla"];
             current: root.vanilla ? 4 : root.kind == "quilt" ? 1 : root.kind == "forge" ? 2 : root.kind == "neoforge" ? 3 : 0;
-            segment: 84px;
+            segment: 92px;
             tall: 32px;
             changed(i) => {
                 root.vanilla = i == 4;
@@ -551,7 +553,7 @@ export component ProfileSheet inherits Sheet {
                         color: Theme.ink;
                     }
                     Text {
-                        text: !root.client-ok ? "CxVisuals needs the Fabric loader." : !root.fits && root.client ? "CxVisuals has no build for Minecraft " + root.game + ". Pick a supported version or turn it off." : root.client ? "CxVisuals and Fabric API are added and kept up to date." : "Off. Only the mods you add.";
+                        text: !root.client-ok ? "CxVisuals needs the " + root.fabric-name + " loader." : !root.fits && root.client ? "CxVisuals has no build for Minecraft " + root.game + ". Pick a supported version or turn it off." : root.client ? "CxVisuals and " + root.fabric-name + " API are added and kept up to date." : "Off. Only the mods you add.";
                         font-size: 12px;
                         color: root.client-ok && !root.fits && root.client ? Theme.alert : Theme.grey;
                         wrap: word-wrap;

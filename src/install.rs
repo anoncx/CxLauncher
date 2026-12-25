@@ -198,10 +198,14 @@ pub fn prepare(req: &Request, progress: &Progress, stage: &dyn Fn(Stage)) -> Res
                 continue;
             }
             if need.project == "legacy-fabric-api" {
-                let version = need.version.as_deref().ok_or("the CxVisuals build names no Legacy Fabric API version")?;
-                let job = client::legacy_api_job(http, ep, paths, version)?;
-                mods.push(job.path.clone());
-                jobs.push(job);
+                let version = match need.version.as_deref().filter(|v| !v.is_empty()) {
+                    Some(v) => v.to_string(),
+                    None => client::legacy_api_version(http, ep, paths, &game)?,
+                };
+                for job in client::legacy_api_jobs(http, ep, paths, &version)? {
+                    mods.push(job.path.clone());
+                    jobs.push(job);
+                }
                 continue;
             }
             let list = modrinth::versions(http, ep, paths, &need.project, &game, Loader::Fabric.id())?;

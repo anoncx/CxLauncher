@@ -68,7 +68,7 @@ impl VersionFilter {
 impl App {
     fn describe(&self, p: &Profile) -> String {
         let game = self.game_of(p);
-        let loader = if p.vanilla { "Vanilla" } else { p.loader().label() };
+        let loader = if p.vanilla { "Vanilla" } else { p.loader().label_for(&game) };
         let extra = if p.uses_client() { "  ·  CxVisuals" } else { "" };
         format!("Minecraft {game}  ·  {loader}{extra}")
     }
@@ -133,6 +133,9 @@ impl App {
 
     pub fn check_client(&mut self, game: &str) {
         let game = game.trim().to_string();
+        if let Some(ui) = self.ui() {
+            ui.set_legacy_game(crate::mc::fabric::is_legacy_game(&game));
+        }
         if game.is_empty() {
             return;
         }
