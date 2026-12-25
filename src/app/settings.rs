@@ -105,6 +105,7 @@ impl App {
             client_hint: !s.hide_client_hint,
             beta_updates: s.beta_updates,
             show_online: !s.hide_online,
+            mcp: s.mcp,
             background: s.background.as_str().into(),
             background_index: BACKGROUNDS.iter().position(|(_, h)| *h == s.background).map_or(-1, |i| i as i32),
             machine: format!("{:.0} GB RAM, {} cores", machine.memory_mb as f32 / 1024.0, machine.cores).into(),
@@ -113,6 +114,13 @@ impl App {
         javas.extend(self.javas.iter().map(|j| command(&j.java.to_string_lossy(), &format!("Java {}", j.version), &j.java.to_string_lossy())));
         javas.push(command("browse", "Choose a Java…", "Point to a java or javaw executable"));
         self.models.javas.set_vec(javas);
+    }
+
+    pub fn copy_setup(&mut self, text: fn(&std::path::Path) -> String, done: &str) {
+        match crate::shortcut::launcher_path() {
+            Ok(exe) => self.copy(text(&exe), done),
+            Err(e) => self.toast(e),
+        }
     }
 
     pub fn detect_javas(&mut self) {
@@ -140,6 +148,10 @@ impl App {
             "calm" => s.reduce_motion = on,
             "client-hint" => s.hide_client_hint = !on,
             "beta-updates" => s.beta_updates = on,
+            "mcp" => {
+                s.mcp = on;
+                self.sync_link();
+            }
             "show-online" => {
                 s.hide_online = !on;
                 if !on {

@@ -14,6 +14,7 @@ mod game;
 mod hooks;
 mod install;
 mod mc;
+mod mcp;
 mod net;
 mod paths;
 mod share;
@@ -24,6 +25,9 @@ mod sys;
 mod update;
 
 fn main() {
+    if cli::parse(std::env::args().skip(1)).mcp {
+        std::process::exit(mcp::relay::run());
+    }
     if let Err(e) = app::run() {
         eprintln!("{e}");
         std::process::exit(1);

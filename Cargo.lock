@@ -940,6 +940,7 @@ dependencies = [
  "dirs",
  "fastrand",
  "flate2",
+ "getrandom 0.3.4",
  "image",
  "md-5",
  "open",

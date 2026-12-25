@@ -344,6 +344,38 @@ export component SettingsPage inherits Rectangle {
                     }
                 }
 
+                GroupLabel { text: "AI agents"; }
+
+                Group {
+                    Row {
+                        title: "Allow AI agents (MCP)";
+                        detail: "Agents on this PC can create profiles, add mods, start the game and read its log. Mods and Java arguments they add run with your permissions.";
+                        divider: false;
+                        Toggle {
+                            checked: root.data.mcp;
+                            toggled(on) => { root.setting("mcp", on ? "1" : "0"); }
+                        }
+                    }
+
+                    if root.data.mcp: Row {
+                        title: "Set up Claude Code";
+                        detail: "Copies the command that adds CxLauncher.";
+                        Button {
+                            text: "Copy";
+                            clicked => { root.command("mcp-copy-claude"); }
+                        }
+                    }
+
+                    if root.data.mcp: Row {
+                        title: "Other agents";
+                        detail: "Copies the JSON entry most MCP apps use.";
+                        Button {
+                            text: "Copy";
+                            clicked => { root.command("mcp-copy-json"); }
+                        }
+                    }
+                }
+
                 GroupLabel { text: "Privacy"; }
 
                 Group {

@@ -5,6 +5,7 @@ pub struct Args {
     pub launch: Option<String>,
     pub world: Option<String>,
     pub import: Option<PathBuf>,
+    pub mcp: bool,
 }
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
@@ -12,6 +13,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--mcp" => out.mcp = true,
             "--launch" => out.launch = args.next().filter(|v| !v.is_empty()),
             "--world" => out.world = args.next().filter(|v| !v.is_empty()),
             "--import" => out.import = args.next().filter(|v| !v.is_empty()).map(PathBuf::from),
@@ -40,6 +42,12 @@ mod tests {
         assert_eq!(a.world.as_deref(), Some("New World"));
         assert_eq!(a.import, Some(PathBuf::from("pack.mrpack")));
         assert_eq!(args(&["--launch=abc"]).launch.as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn reads_mcp() {
+        assert!(args(&["--mcp"]).mcp);
+        assert!(!args(&["--launch", "--mcp"]).mcp);
     }
 
     #[test]

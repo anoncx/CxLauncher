@@ -12,6 +12,15 @@ pub struct Console {
     filter: i32,
     first: usize,
     rows: usize,
+    session: u64,
+    dropped: u64,
+}
+
+pub struct Slice {
+    pub session: u64,
+    pub lines: Vec<(u64, Level, String)>,
+    pub next: u64,
+    pub missed: u64,
 }
 
 fn passes(filter: i32, level: Level) -> bool {
@@ -26,6 +35,31 @@ impl Console {
     pub fn clear(&mut self) {
         self.lines.clear();
         self.shown.clear();
+        self.session += 1;
+        self.dropped = 0;
+    }
+
+    pub fn session(&self) -> u64 {
+        self.session
+    }
+
+    pub fn next(&self) -> u64 {
+        self.dropped + self.lines.len() as u64
+    }
+
+    pub fn since(&self, from: u64, limit: usize, keep: impl Fn(Level, &str) -> bool) -> Slice {
+        let start = from.max(self.dropped).min(self.next());
+        let mut slice = Slice { session: self.session, lines: Vec::new(), next: start, missed: self.dropped.saturating_sub(from) };
+        for (level, text) in &self.lines[(start - self.dropped) as usize..] {
+            if slice.lines.len() == limit {
+                break;
+            }
+            if keep(*level, text) {
+                slice.lines.push((slice.next, *level, text.clone()));
+            }
+            slice.next += 1;
+        }
+        slice
     }
 
     pub fn is_empty(&self) -> bool {
@@ -35,6 +69,7 @@ impl Console {
     pub fn push(&mut self, level: Level, text: String) {
         if self.lines.len() >= KEEP {
             self.lines.drain(..TRIM);
+            self.dropped += TRIM as u64;
             self.reindex();
         }
         if passes(self.filter, level) {
@@ -172,6 +207,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_lines_across_trimming_and_sessions() {
+        let mut c = Console::default();
+        c.clear();
+        assert_eq!(c.session(), 1);
+        for i in 0..KEEP + 1 {
+            c.push(Level::Info, i.to_string());
+        }
+        let s = c.since(0, 2, |_, _| true);
+        assert_eq!((s.missed, s.lines[0].0, s.lines[0].2.as_str(), s.next), (TRIM as u64, TRIM as u64, "4000", TRIM as u64 + 2));
+        assert_eq!(c.next(), KEEP as u64 + 1);
+        let last = c.since(0, 10, |_, t| t == "20000");
+        assert_eq!((last.lines.len(), last.next), (1, KEEP as u64 + 1));
+        c.clear();
+        assert_eq!((c.session(), c.next(), c.since(0, 10, |_, _| true).lines.len()), (2, 0, 0));
+    }
 
     #[test]
     fn filters_and_trims() {

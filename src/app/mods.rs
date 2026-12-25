@@ -6,14 +6,17 @@ use crate::download::{self, Progress};
 use crate::install::{files_ext, jars};
 use crate::mc::{modmeta, modrinth};
 use crate::paths::{load_json, save_json};
+use crate::store::Profile;
 use crate::ModItem;
 use serde::{Deserialize, Serialize};
 use slint::{Image, Model};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 const FABRIC_API: &str = "P7dR8mSH";
+static INSTALLING: Mutex<()> = Mutex::new(());
 const BOOST: [(&str, &str); 5] =
     [("sodium", "sodium"), ("lithium", "lithium"), ("ferrite-core", "ferritecore"), ("entityculling", "entityculling"), ("immediatelyfast", "immediatelyfast")];
 
@@ -164,67 +167,114 @@ struct Target<'a> {
     loader: &'a str,
 }
 
-fn resolve(core: &Core, target: Target, project: &str, skip: &HashSet<String>, depth: u8, out: &mut Vec<(modrinth::ModVersion, String)>) -> Result<bool, String> {
-    let Some(version) = modrinth::pick(modrinth::versions(&core.http, &core.ep, &core.paths, project, target.game, target.loader)?, None) else {
-        return Ok(false);
-    };
-    if skip.contains(&version.project_id) || out.iter().any(|(v, _)| v.project_id == version.project_id) {
-        return Ok(true);
-    }
-    let deps: Vec<String> = version.dependencies.iter().filter(|d| d.dependency_type == "required").filter_map(|d| d.project_id.clone()).collect();
-    out.push((version, project.to_string()));
-    if depth < 3 {
-        for dep in deps {
-            if !skip.contains(&dep) {
-                resolve(core, target, &dep, skip, depth + 1, out)?;
-            }
-        }
-    }
-    Ok(true)
+fn has_file(list: &[modrinth::ModVersion], file: &str) -> bool {
+    list.iter().any(|v| v.files.iter().any(|f| f.filename == file))
 }
 
-type Installed = (Vec<(String, Entry)>, Vec<String>);
+struct Picker<'a> {
+    core: &'a Core,
+    target: Target<'a>,
+    index: &'a Index,
+    with_client: bool,
+    picked: Vec<(modrinth::ModVersion, String)>,
+    kept: Vec<String>,
+    outdated: Vec<String>,
+}
 
-fn install_all(core: &Core, content: Content, dir: &Path, target: Target, projects: &[String], skip: &HashSet<String>, threads: usize) -> Result<Installed, String> {
-    let mut picked = Vec::new();
-    let mut missing = Vec::new();
-    for project in projects {
-        match content {
-            Content::Mod => {
-                if !resolve(core, target, project, skip, 0, &mut picked)? {
-                    missing.push(project.clone());
+impl Picker<'_> {
+    fn made_for_another_game(&self, project: &str, fitting: &[modrinth::ModVersion], file: &str) -> bool {
+        !has_file(fitting, file) && modrinth::pack_versions(&self.core.http, &self.core.ep, project, None).is_ok_and(|all| has_file(&all, file))
+    }
+
+    fn resolve(&mut self, project: &str, depth: u8) -> Result<bool, String> {
+        if self.with_client && (project == FABRIC_API || project == "fabric-api") {
+            return Ok(true);
+        }
+        let list = modrinth::versions(&self.core.http, &self.core.ep, &self.core.paths, project, self.target.game, self.target.loader)?;
+        let Some(version) = modrinth::pick(list.clone(), None) else { return Ok(false) };
+        let id = version.project_id.clone();
+        if self.picked.iter().any(|(v, _)| v.project_id == id) {
+            return Ok(true);
+        }
+        if let Some(entry) = self.index.projects.get(&id) {
+            if !self.made_for_another_game(&id, &list, &entry.file) {
+                if !self.kept.contains(&entry.file) {
+                    self.kept.push(entry.file.clone());
                 }
+                return Ok(true);
             }
-            _ => match modrinth::pick(modrinth::versions_any(&core.http, &core.ep, &core.paths, project, target.game)?, None) {
-                Some(version) => picked.push((version, project.clone())),
-                None => missing.push(project.clone()),
-            },
+            self.outdated.push(entry.file.clone());
+        }
+        let needed: Vec<String> = version.dependencies.iter().filter(|d| d.dependency_type == "required").filter_map(|d| d.project_id.clone()).collect();
+        self.picked.push((version, project.to_string()));
+        if depth < 3 {
+            for dep in needed {
+                self.resolve(&dep, depth + 1)?;
+            }
+        }
+        Ok(true)
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Installed {
+    pub files: Vec<String>,
+    pub missing: Vec<String>,
+    pub kept: Vec<String>,
+}
+
+fn load_index(core: &Core, content: Content, profile: &str) -> Index {
+    let dir = content.dir(core, profile);
+    let mut index: Index = load_json(&content.index_file(core, profile));
+    index.projects.retain(|_, e| dir.join(&e.file).exists() || dir.join(format!("{}.disabled", e.file)).exists());
+    index
+}
+
+pub(super) fn install_turn() -> MutexGuard<'static, ()> {
+    INSTALLING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(super) fn install_into(core: &Core, content: Content, profile: &Profile, game: &str, projects: &[String], threads: usize) -> Result<Installed, String> {
+    let _turn = install_turn();
+    let dir = content.dir(core, &profile.id);
+    let mut index = load_index(core, content, &profile.id);
+    let target = Target { game, loader: profile.loader().id() };
+    let mut picker = Picker { core, target, index: &index, with_client: profile.uses_client(), picked: Vec::new(), kept: Vec::new(), outdated: Vec::new() };
+    let mut done = Installed::default();
+    for project in projects {
+        let found = match content {
+            Content::Mod => picker.resolve(project, 0)?,
+            _ => modrinth::pick(modrinth::versions_any(&core.http, &core.ep, &core.paths, project, game)?, None).map(|v| picker.picked.push((v, project.clone()))).is_some(),
+        };
+        if !found {
+            done.missing.push(project.clone());
         }
     }
+    let Picker { picked, kept, outdated, .. } = picker;
     let mut jobs = Vec::new();
     let mut entries = Vec::new();
     for (version, slug) in &picked {
-        if let Some(job) = version.job(dir) {
+        if let Some(job) = version.job(&dir) {
             let file = job.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             entries.push((version.project_id.clone(), Entry { file, slug: slug.clone() }));
             jobs.push(job);
         }
     }
     download::run(&core.http, jobs, threads, &Progress::default(), false)?;
-    Ok((entries, missing))
+    done.files = entries.iter().map(|(_, e)| e.file.clone()).collect();
+    for old in outdated.iter().filter(|o| bare_name(o) && !done.files.contains(o)) {
+        let _ = std::fs::remove_file(dir.join(old));
+        let _ = std::fs::remove_file(dir.join(format!("{old}.disabled")));
+    }
+    done.kept = kept.into_iter().map(|f| if dir.join(&f).exists() { f } else { format!("{f}.disabled") }).collect();
+    index.projects.extend(entries);
+    save_json(&content.index_file(core, &profile.id), &index);
+    Ok(done)
 }
 
 impl App {
     pub fn open_mods_folder(&mut self) {
         crate::sys::reveal(&self.mods.content.dir(&self.core, &self.profile().id));
-    }
-
-    fn skip_projects(&self) -> HashSet<String> {
-        let mut skip: HashSet<String> = self.mods.index.projects.keys().cloned().collect();
-        if self.profile().uses_client() {
-            skip.insert(FABRIC_API.into());
-        }
-        skip
     }
 
     pub fn set_content(&mut self, index: i32) {
@@ -275,8 +325,7 @@ impl App {
                     }
                 }
             }
-            let mut index: Index = load_json(&content.index_file(&core, &profile.id));
-            index.projects.retain(|_, e| dir.join(&e.file).exists() || dir.join(format!("{}.disabled", e.file)).exists());
+            let index = load_index(&core, content, &profile.id);
             let managed = if content == Content::Mod && profile.uses_client() {
                 [("cxvisuals", "CxVisuals"), ("fabric-api", "Fabric API")]
                     .iter()
@@ -448,21 +497,13 @@ impl App {
     fn install_projects(&mut self, content: Content, projects: Vec<String>, on_done: impl FnOnce(&mut App, Result<(usize, Vec<String>), String>) + Send + 'static) {
         let core = self.core.clone();
         let profile = self.profile();
-        let dir = content.dir(&core, &profile.id);
         let game = self.game_of(&profile);
-        let loader = profile.loader().id();
-        let skip = self.skip_projects();
         let threads = self.settings.threads as usize;
+        self.jobs.push(profile.id.clone());
         background(move || {
-            let result = install_all(&core, content, &dir, Target { game: &game, loader }, &projects, &skip, threads).map(|(entries, missing)| {
-                let path = content.index_file(&core, &profile.id);
-                let mut index: Index = load_json(&path);
-                let count = entries.len();
-                index.projects.extend(entries);
-                save_json(&path, &index);
-                (count, missing)
-            });
+            let result = install_into(&core, content, &profile, &game, &projects, threads).map(|done| (done.files.len(), done.missing));
             later(move |app| {
+                app.job_done(&profile.id);
                 on_done(app, result);
                 app.refresh_mods();
             });

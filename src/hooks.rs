@@ -37,7 +37,10 @@ fn build(text: &str, vars: &[(String, String)], cwd: &Path) -> Option<Command> {
     Some(cmd)
 }
 
-pub fn run_before(text: &str, vars: &[(String, String)], cwd: &Path) -> Result<(), String> {
+pub fn run_before(text: &str, vars: &[(String, String)], cwd: &Path, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    if cancelled() {
+        return Err("cancelled".into());
+    }
     let Some(mut cmd) = build(text, vars, cwd) else { return Ok(()) };
     let mut child = cmd.spawn().map_err(|e| format!("The pre-launch command could not start: {e}"))?;
     let started = Instant::now();
@@ -45,6 +48,10 @@ pub fn run_before(text: &str, vars: &[(String, String)], cwd: &Path) -> Result<(
         match child.try_wait() {
             Ok(Some(status)) if status.success() => return Ok(()),
             Ok(Some(status)) => return Err(format!("The pre-launch command failed ({status})")),
+            Ok(None) if cancelled() => {
+                let _ = child.kill();
+                return Err("cancelled".into());
+            }
             Ok(None) if started.elapsed() > PRE_LAUNCH_LIMIT => {
                 let _ = child.kill();
                 return Err("The pre-launch command took too long and was stopped".into());
@@ -74,8 +81,9 @@ mod tests {
     #[test]
     fn empty_commands_do_nothing_and_failures_are_reported() {
         let dir = std::env::temp_dir();
-        assert!(run_before("  ", &[], &dir).is_ok());
-        assert!(run_before("cxlauncher-no-such-command", &[], &dir).is_err());
+        assert!(run_before("  ", &[], &dir, &|| false).is_ok());
+        assert!(run_before("cxlauncher-no-such-command", &[], &dir, &|| false).is_err());
+        assert_eq!(run_before("cxlauncher-no-such-command", &[], &dir, &|| true), Err("cancelled".into()));
     }
 
     #[test]

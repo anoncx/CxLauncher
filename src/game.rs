@@ -7,9 +7,12 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 pub const SEPARATOR: &str = if cfg!(windows) { ";" } else { ":" };
 const PENDING_LIMIT: usize = 4000;
+const LAST_LINES_WAIT: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, Default)]
 pub struct Session {
@@ -202,7 +205,8 @@ impl Level {
 }
 
 fn tagged(text: &str) -> Option<Level> {
-    let head = &text[..text.len().min(120)];
+    let end = (0..=text.len().min(120)).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+    let head = &text[..end];
     if head.contains("/ERROR]") || head.contains("/FATAL]") || head.contains("[ERROR]") {
         Some(Level::Error)
     } else if head.contains("/WARN]") || head.contains("[WARN]") {
@@ -225,9 +229,10 @@ pub struct Log {
 pub struct Game {
     child: Child,
     pub log: Arc<Mutex<Log>>,
+    pumps: Vec<JoinHandle<()>>,
 }
 
-fn pump(stream: impl Read + Send + 'static, log: Arc<Mutex<Log>>, fallback: Level) {
+fn pump(stream: impl Read + Send + 'static, log: Arc<Mutex<Log>>, fallback: Level) -> JoinHandle<()> {
     std::thread::spawn(move || {
         let mut reader = BufReader::with_capacity(1 << 15, stream);
         let mut buf = Vec::with_capacity(256);
@@ -251,7 +256,7 @@ fn pump(stream: impl Read + Send + 'static, log: Arc<Mutex<Log>>, fallback: Leve
             }
             log.pending.push_back((level, line));
         }
-    });
+    })
 }
 
 impl Game {
@@ -268,18 +273,29 @@ impl Game {
         hide_console(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| format!("could not start Java: {e}"))?;
         let log = Arc::new(Mutex::new(Log::default()));
+        let mut pumps = Vec::new();
         if let Some(out) = child.stdout.take() {
-            pump(out, log.clone(), Level::Info);
+            pumps.push(pump(out, log.clone(), Level::Info));
         }
         if let Some(err) = child.stderr.take() {
-            pump(err, log.clone(), Level::Warn);
+            pumps.push(pump(err, log.clone(), Level::Warn));
         }
-        Ok(Game { child, log })
+        Ok(Game { child, log, pumps })
     }
 
     pub fn drain(&self) -> Vec<(Level, String)> {
         let mut log = self.log.lock().unwrap();
-        log.pending.drain(..).collect()
+        let lost = std::mem::take(&mut log.dropped);
+        let note = (lost > 0).then(|| (Level::Warn, format!("{lost} log lines were lost because the launcher was busy")));
+        note.into_iter().chain(log.pending.drain(..)).collect()
+    }
+
+    pub fn last_lines(&self) -> Vec<(Level, String)> {
+        let started = Instant::now();
+        while started.elapsed() < LAST_LINES_WAIT && !self.pumps.iter().all(JoinHandle::is_finished) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.drain()
     }
 
     pub fn exited(&mut self) -> Option<i32> {
@@ -314,6 +330,9 @@ mod tests {
         assert_eq!(tagged("[12:00:01] [Render thread/WARN]: x"), Some(Level::Warn));
         assert_eq!(tagged("[12:00:01] [main/ERROR]: boom"), Some(Level::Error));
         assert_eq!(tagged("\tat net.minecraft.X"), None);
+        for pad in 100..121 {
+            assert_eq!(tagged(&format!("[main/ERROR]: {}🎮ü§ and more", "x".repeat(pad))), Some(Level::Error));
+        }
     }
 
     #[test]

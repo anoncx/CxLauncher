@@ -1,4 +1,4 @@
-use super::mods::{bare_name, Content, Entry, Index};
+use super::mods::{bare_name, install_turn, Content, Entry, Index};
 use super::{background, later, App, Core};
 use crate::download::{self, hex, Progress};
 use crate::mc::modrinth::{self, ModVersion};
@@ -71,6 +71,7 @@ struct Plan<'a> {
 }
 
 fn update(plan: &Plan) -> Result<Outcome, String> {
+    let _turn = install_turn();
     let mut index: Index = load_json(plan.index_path);
     let adopted = adopt(plan.core, plan.dir, &mut index);
     let mut jobs = Vec::new();
@@ -131,12 +132,14 @@ impl App {
         let beta = self.settings.beta_updates;
         let threads = self.settings.threads as usize;
         self.toast("Checking for mod updates…");
+        self.jobs.push(profile.id.clone());
         background(move || {
             let dir = Content::Mod.dir(&core, &profile.id);
             let index_path = Content::Mod.index_file(&core, &profile.id);
             let plan = Plan { core: &core, dir: &dir, index_path: &index_path, game: &game, loader, threads, beta };
             let result = update(&plan);
             later(move |app| {
+                app.job_done(&profile.id);
                 match result {
                     Ok(Outcome { updated: 0, adopted: 0 }) => app.toast("All mods are up to date"),
                     Ok(Outcome { updated: 0, adopted }) => app.toast(format!("All mods are up to date. {adopted} mods are now tracked for updates")),

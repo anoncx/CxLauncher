@@ -29,6 +29,14 @@ impl Paths {
         self.root.join("profiles.json")
     }
 
+    pub fn link(&self) -> PathBuf {
+        self.root.join("mcp.json")
+    }
+
+    pub fn link_stop(&self) -> PathBuf {
+        self.root.join("mcp-stop")
+    }
+
     pub fn meta(&self) -> PathBuf {
         self.root.join("meta")
     }

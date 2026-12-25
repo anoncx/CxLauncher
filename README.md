@@ -120,6 +120,32 @@ cxlauncher --import path/to/pack.mrpack
 `--launch` opens the launcher and starts that profile, which is what the desktop shortcuts use. `--world` joins a
 world in it directly.
 
+`--mcp` opens no window. AI agents run it to control the launcher, see below.
+
+## Use it with AI agents
+
+Claude Code and other agents that support [MCP](https://modelcontextprotocol.io) can create profiles, add mods, start
+the game and read its log, which helps with debugging and automated tests. It is off until you turn on **Settings → AI
+agents → Allow AI agents (MCP)**. Then set up your agent:
+
+- **Claude Code**: press **Copy** next to Set up Claude Code and run the command in a terminal
+- **Other agents**: press **Copy** next to Other agents and add the JSON to the agent's MCP settings
+
+The launcher can be closed, the first tool call opens it. You see everything the agent does in the window.
+
+| Tools | What they do |
+| --- | --- |
+| `launcher_status`, `list_profiles`, `get_profile` | look around |
+| `create_profile`, `update_profile`, `delete_profile` | manage profiles |
+| `list_minecraft_versions`, `search_mods`, `install_mods` | find versions and mods, install from Modrinth |
+| `add_mod_file`, `set_mod_enabled`, `remove_mod` | test a local jar, switch mods on and off |
+| `start_game`, `wait_for_game`, `stop_game` | run the game, with extra Java arguments, a world or a server for one run |
+| `read_log`, `diagnose` | read the log, crash report and likely cause |
+
+An agent can only delete profiles, and mods inside them, that an agent created. It cannot set launch commands,
+wrappers, environment variables or the Java path, and it cannot sign in or read your account. Mods and Java arguments
+it adds do run with your permissions, so only connect agents you trust.
+
 ## Console and sharing logs
 
 The Console keeps the output of the last session. **Copy** puts it on your clipboard. **Share** uploads it to
@@ -153,6 +179,9 @@ There are no accounts and no analytics. This is everything the launcher contacts
 | `visuals.cxiy.dev` | CxVisuals release info and builds, and the players online count | at start, and builds only when a profile uses CxVisuals; the count can be turned off in Settings |
 | mclo.gs | a log you chose to share | only after you press Upload |
 
+AI agents you connect talk to the launcher only on this PC. An agent may send what it reads, such as the game log, to its
+own provider. Sign-in tokens are removed from it first.
+
 Everything else stays on your PC. Anything that sends data from your PC is optional, behind a button, and says so
 before it does.
 
@@ -168,6 +197,7 @@ versions/  libraries/  assets/  runtime/  natives/
 managed/           CxVisuals and Fabric API, kept up to date by the launcher
 meta/              saved metadata for offline starts
 cache/             skins and mod icons
+mcp.json           how agents reach the open launcher, only there while MCP is on
 ```
 
 ## Download
@@ -218,10 +248,11 @@ src/
   hooks.rs  cli.rs        profile commands and environment, command line arguments
   crash.rs  share.rs      crash cause hints, log redaction and upload
   shortcut.rs  update.rs  desktop shortcuts, launcher updates
+  mcp/                    MCP for AI agents: the --mcp relay, tool list and local link
   auth.rs  skin.rs        Microsoft sign-in, skin head and figure
   store.rs  sys.rs        settings, profiles, machine info
   app/                    UI binding: play, accounts, profiles and modpacks, Modrinth search, mods and their
-                          updates, console, settings
+                          updates, console, settings, agent tools
 ```
 
 Fonts: Geist, Geist Mono and Doto (SIL OFL).

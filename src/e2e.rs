@@ -389,4 +389,75 @@ mod launch {
 
         let _ = std::fs::remove_dir_all(work);
     }
+
+    #[test]
+    fn an_agent_starts_a_game_and_reads_its_log() {
+        use crate::app::agent::bench::Bench;
+        let Some(java) = which_java() else {
+            eprintln!("skipped: no java and javac on PATH");
+            return;
+        };
+        let work = std::env::temp_dir().join(format!("cxl-agent-e2e-{}", fastrand::u64(..)));
+        std::fs::create_dir_all(&work).unwrap();
+        let mock = Mock::start();
+        serve_world(&mock, &work, &java);
+        for name in ["one", "two"] {
+            let bytes = jar(&work, &format!("{name}.jar"), &[("fabric.mod.json", format!(r#"{{"id": "{name}", "version": "1"}}"#).as_bytes())]);
+            mock.put(
+                &format!("/modrinth/v2/project/{name}/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.2%22%5D"),
+                json!([{"id": name, "project_id": name, "version_number": "1", "version_type": "release",
+                    "files": [{"url": format!("{}/cdn/{name}.jar", mock.base), "filename": format!("{name}.jar"), "primary": true, "size": bytes.len(), "hashes": {"sha1": sha1(&bytes)}}]}])
+                .to_string(),
+            );
+            mock.put(&format!("/cdn/{name}.jar"), bytes);
+        }
+
+        let paths = Paths::new(work.join("home"));
+        let bench = Bench::new(crate::app::Core { http: Http::direct(), ep: Endpoints::local(&mock.base), paths: paths.clone() });
+        bench.with(|app| app.accounts.list.push(crate::auth::offline_account("Tester").unwrap()));
+        let made = bench.call("create_profile", json!({"name": "Agent test", "minecraft": "26.2", "loader": "fabric"})).unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        assert!(bench.call("create_profile", json!({"name": "x", "minecraft": "9.9"})).unwrap_err().contains("no Minecraft 9.9"));
+
+        std::thread::scope(|scope| {
+            for name in ["one", "two"] {
+                let id = &id;
+                scope.spawn(move || {
+                    let r = crate::app::agent::call("install_mods", &json!({"profile": id, "mods": [name]})).unwrap();
+                    assert_eq!(r["installed"], json!([format!("{name}.jar")]));
+                });
+            }
+        });
+        let index: serde_json::Value = serde_json::from_slice(&std::fs::read(paths.profile(&id).join("cxlauncher-mods.json")).unwrap()).unwrap();
+        assert_eq!(index["projects"].as_object().unwrap().len(), 2);
+
+        let session = bench.call("start_game", json!({"profile": id, "jvm_args": "-Dfabric.addMods=agent"})).unwrap()["session"].clone();
+        let seen = bench.call("wait_for_game", json!({"session": session, "pattern": "FakeKnot started"})).unwrap();
+        assert_eq!(seen["outcome"], "matched", "{seen}");
+        let ended = bench.call("wait_for_game", json!({"session": session, "until": "exit"})).unwrap();
+        assert_eq!((&ended["outcome"], &ended["status"]["last_exit"]["code"]), (&json!("exited"), &json!(0)), "{ended}");
+        let log = bench.call("read_log", json!({"contains": "[main/INFO]: addMods=agent"})).unwrap();
+        assert_eq!(log["lines"].as_array().unwrap().len(), 1, "{log}");
+        assert!(bench.with(|app| app.once == Default::default()));
+
+        let again = bench.call("install_mods", json!({"profile": id, "mods": ["one"]})).unwrap();
+        assert_eq!((&again["installed"], &again["already_installed"]), (&json!([]), &json!(["one.jar"])));
+        let listing = |file: &str| json!([{"id": file, "project_id": "one", "version_number": "1", "version_type": "release", "files": [{"url": format!("{}/cdn/{file}", mock.base), "filename": file, "primary": true, "hashes": {}}]}]).to_string();
+        mock.put("/modrinth/v2/project/one/version", listing("one.jar"));
+        mock.put("/modrinth/v2/project/one/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.2%22%5D", listing("one-new.jar"));
+        mock.put("/cdn/one-new.jar", jar(&work, "one-new.jar", &[("fabric.mod.json", br#"{"id": "one", "version": "2"}"#)]));
+        let moved = bench.call("install_mods", json!({"profile": id, "mods": ["one"]})).unwrap();
+        assert_eq!(moved["installed"], json!(["one-new.jar"]), "{moved}");
+        assert!(!install::mods_dir(&paths, &id).join("one.jar").exists());
+
+        let pid = id.clone();
+        bench.with(move |app| app.profiles.get_mut(&pid).unwrap().pre_launch = "sleep 20".into());
+        let session = bench.call("start_game", json!({"profile": id})).unwrap()["session"].clone();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(bench.call("stop_game", json!({})).unwrap()["was"], "preparing");
+        let stopped = bench.call("wait_for_game", json!({"session": session, "timeout_seconds": 5})).unwrap();
+        assert_eq!(stopped["outcome"], "failed", "{stopped}");
+        drop(bench);
+        let _ = std::fs::remove_dir_all(work);
+    }
 }

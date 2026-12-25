@@ -1,5 +1,9 @@
 use std::path::PathBuf;
 
+pub fn launcher_path() -> Result<PathBuf, String> {
+    std::env::var_os("APPIMAGE").filter(|_| cfg!(target_os = "linux")).map(PathBuf::from).or_else(|| std::env::current_exe().ok()).ok_or("the launcher path is unknown".into())
+}
+
 fn file_name(name: &str) -> String {
     let clean: String = name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' }).collect();
     let clean = clean.trim();
@@ -11,7 +15,7 @@ pub fn create(id: &str, name: &str) -> Result<PathBuf, String> {
     use crate::mc::java::hide_console;
     use std::process::Command;
 
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = launcher_path()?;
     let dir = dirs::desktop_dir().ok_or("there is no desktop folder")?;
     let path = dir.join(format!("{} (Minecraft).lnk", file_name(name)));
     let script = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CX_LINK); $s.TargetPath = $env:CX_EXE; $s.Arguments = $env:CX_ARGS; $s.WorkingDirectory = Split-Path $env:CX_EXE; $s.Save()";
@@ -28,7 +32,7 @@ pub fn create(id: &str, name: &str) -> Result<PathBuf, String> {
 
 #[cfg(not(windows))]
 pub fn create(id: &str, name: &str) -> Result<PathBuf, String> {
-    let exe = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok()).ok_or("the launcher path is unknown")?;
+    let exe = launcher_path()?;
     let dir = dirs::desktop_dir().or_else(dirs::data_dir).ok_or("there is no desktop folder")?;
     let path = dir.join(format!("{} (Minecraft).desktop", file_name(name)));
     let entry = format!("[Desktop Entry]\nType=Application\nName={name} (Minecraft)\nExec=\"{}\" --launch \"{id}\"\nTerminal=false\nCategories=Game;\n", exe.display());

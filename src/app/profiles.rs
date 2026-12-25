@@ -201,7 +201,7 @@ impl App {
         let found = self.profiles.list.iter().find(|p| p.id == wanted).or_else(|| self.profiles.list.iter().find(|p| p.name.eq_ignore_ascii_case(&wanted))).map(|p| p.id.clone());
         match found {
             Some(id) => {
-                self.pending_world = self.args.world.take().unwrap_or_default();
+                self.once.world = self.args.world.take().unwrap_or_default();
                 self.play_profile(&id);
             }
             None => self.toast(format!("There is no profile called {wanted}")),
@@ -216,7 +216,7 @@ impl App {
         if let Some(ui) = self.ui() {
             ui.set_profile_open(false);
         }
-        self.pending_world = folder.to_string();
+        self.once.world = folder.to_string();
         self.play_profile(id);
     }
 
@@ -242,7 +242,7 @@ impl App {
         self.info.versions.iter().any(|v| v.id == game && v.kind != "release")
     }
 
-    fn busy_with(&self, id: &str) -> bool {
+    pub(super) fn busy_with(&self, id: &str) -> bool {
         match &self.run {
             Run::Playing { profile, .. } => profile == id,
             Run::Preparing { .. } => self.profile().id == id,
@@ -373,28 +373,39 @@ impl App {
     }
 
     pub fn delete_profile(&mut self, id: &str) {
-        if self.profiles.list.len() < 2 || self.busy_with(id) {
-            self.toast("This profile is in use");
+        if self.profiles.get(id).is_none() {
             return;
         }
-        let Some(gone) = self.profiles.get(id).cloned() else { return };
+        match self.drop_profile(id) {
+            Ok(gone) => {
+                let dir = self.core.paths.profile(id);
+                background(move || {
+                    let _ = std::fs::remove_dir_all(dir);
+                });
+                if let Some(ui) = self.ui() {
+                    ui.set_profile_open(false);
+                }
+                self.toast(format!("Deleted {}", gone.name));
+            }
+            Err(e) => self.toast(e),
+        }
+    }
+
+    pub(super) fn drop_profile(&mut self, id: &str) -> Result<Profile, String> {
+        if self.profiles.list.len() < 2 || self.busy_with(id) || self.installing(id) {
+            return Err("This profile is in use".into());
+        }
+        let gone = self.profiles.get(id).cloned().ok_or("This profile is gone")?;
         self.profiles.list.retain(|p| p.id != id);
         self.profiles.save(&self.core.paths);
-        let dir = self.core.paths.profile(id);
         self.remove_icon(id);
-        background(move || {
-            let _ = std::fs::remove_dir_all(dir);
-        });
-        if let Some(ui) = self.ui() {
-            ui.set_profile_open(false);
-        }
         if self.settings.profile == id {
             let next = self.profiles.list[0].id.clone();
             self.switch_profile(&next);
         } else {
             self.push_profiles();
         }
-        self.toast(format!("Deleted {}", gone.name));
+        Ok(gone)
     }
 
     pub fn open_profile_folder(&mut self, id: &str) {
@@ -412,6 +423,9 @@ impl App {
         copy.created = now();
         copy.last_played = 0;
         copy.played = 0;
+        if copy.made_by_agent() {
+            copy.source.clear();
+        }
         self.profiles.add(copy);
         self.profiles.save(&self.core.paths);
         self.copy_icon(&src.id, &new_id);

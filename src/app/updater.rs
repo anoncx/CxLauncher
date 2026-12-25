@@ -31,14 +31,20 @@ impl App {
         self.push_settings();
         let core = self.core.clone();
         background(move || {
-            let result = update::install(&core.http, &release, &std::env::temp_dir());
+            let result = update::install(&core.http, &release, &std::env::temp_dir()).and_then(|path| {
+                if cfg!(windows) {
+                    crate::mcp::link::retire(&core.paths);
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+                std::process::Command::new(&path).spawn().map(|_| ()).map_err(|e| format!("cannot start {}: {e}", path.display()))
+            });
             later(move |app| app.update_installed(result));
         });
     }
 
-    fn update_installed(&mut self, result: Result<std::path::PathBuf, String>) {
+    fn update_installed(&mut self, result: Result<(), String>) {
         self.update_busy = false;
-        match result.and_then(|path| std::process::Command::new(&path).spawn().map(|_| ()).map_err(|e| format!("cannot start {}: {e}", path.display()))) {
+        match result {
             Ok(()) => {
                 self.save();
                 let _ = slint::quit_event_loop();

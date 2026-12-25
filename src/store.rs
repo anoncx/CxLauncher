@@ -15,6 +15,7 @@ pub struct Settings {
     pub hide_client_hint: bool,
     pub beta_updates: bool,
     pub hide_online: bool,
+    pub mcp: bool,
     pub memory: u32,
     pub java: String,
     pub jvm_args: String,
@@ -44,6 +45,7 @@ impl Default for Settings {
             hide_client_hint: false,
             beta_updates: false,
             hide_online: false,
+            mcp: false,
             memory: machine.recommended_memory(),
             java: String::new(),
             jvm_args: String::new(),
@@ -78,6 +80,8 @@ impl Settings {
         save_json(&paths.settings(), self);
     }
 }
+
+pub const AGENT: &str = "mcp";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -114,6 +118,10 @@ pub struct Profile {
 impl Profile {
     pub fn loader(&self) -> Loader {
         Loader::parse(&self.kind)
+    }
+
+    pub fn made_by_agent(&self) -> bool {
+        self.source == AGENT
     }
 
     pub fn uses_client(&self) -> bool {

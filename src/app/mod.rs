@@ -1,4 +1,5 @@
 mod accounts;
+pub(crate) mod agent;
 mod console;
 mod finder;
 mod icons;
@@ -74,7 +75,11 @@ pub struct App {
     group_filter: String,
     pub sharing: bool,
     icons: icons::Icons,
-    pub pending_world: String,
+    pub(crate) once: play::Once,
+    last: Option<play::Ended>,
+    failed: Option<u64>,
+    jobs: Vec<String>,
+    link: Option<crate::mcp::link::Server>,
     args: crate::cli::Args,
     update: Option<crate::update::Release>,
     update_busy: bool,
@@ -86,6 +91,12 @@ thread_local! {
     static APP: RefCell<std::rc::Weak<RefCell<App>>> = const { RefCell::new(std::rc::Weak::new()) };
 }
 
+#[cfg(test)]
+pub fn later(f: impl FnOnce(&mut App) + Send + 'static) {
+    agent::bench::push(Box::new(f));
+}
+
+#[cfg(not(test))]
 pub fn later(f: impl FnOnce(&mut App) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(app) = APP.with(|a| a.borrow().upgrade()) {
@@ -113,6 +124,61 @@ pub fn background(f: impl FnOnce() + Send + 'static) {
 }
 
 impl App {
+    fn build(ui: Weak<AppWindow>, core: Core, args: crate::cli::Args) -> App {
+        App {
+            ui,
+            settings: Settings::load(&core.paths),
+            profiles: Profiles::load(&core.paths),
+            accounts: Accounts::load(&core.paths),
+            core,
+            models: Models::default(),
+            toast_serial: 0,
+            run: play::Run::Idle,
+            console: console::Console::default(),
+            signin: accounts::Signin::default(),
+            heads: accounts::Heads::default(),
+            mods: mods::Mods::default(),
+            packs: finder::Finder::default(),
+            javas: Vec::new(),
+            info: play::Info { online: -1, ..Default::default() },
+            version_filter: Default::default(),
+            import: Default::default(),
+            group_filter: String::new(),
+            sharing: false,
+            icons: icons::Icons::default(),
+            once: Default::default(),
+            last: None,
+            failed: None,
+            jobs: Vec::new(),
+            link: None,
+            args,
+            update: None,
+            update_busy: false,
+            ticker: slint::Timer::default(),
+            timers: Vec::new(),
+        }
+    }
+
+    fn installing(&self, profile: &str) -> bool {
+        self.jobs.iter().any(|j| j == profile)
+    }
+
+    fn job_done(&mut self, profile: &str) {
+        if let Some(i) = self.jobs.iter().position(|j| j == profile) {
+            self.jobs.swap_remove(i);
+        }
+    }
+
+    fn sync_link(&mut self) {
+        if !self.settings.mcp {
+            if let Some(link) = self.link.take() {
+                link.stop();
+            }
+        } else if self.link.is_none() {
+            self.link = Some(crate::mcp::link::Server::start(&self.core.paths, agent::call));
+        }
+    }
+
     pub fn ui(&self) -> Option<AppWindow> {
         self.ui.upgrade()
     }
@@ -159,6 +225,8 @@ impl App {
             "share-send" => self.share_send(),
             "open-logs" => crate::sys::reveal(&self.core.paths.profile(&self.profile().id).join("logs")),
             "install-update" => self.install_update(),
+            "mcp-copy-claude" => self.copy_setup(crate::mcp::relay::setup_command, "Command copied, run it in a terminal"),
+            "mcp-copy-json" => self.copy_setup(crate::mcp::relay::setup_json, "JSON copied"),
             "open-data" => crate::sys::reveal(&self.core.paths.root),
             "open-game-folder" => self.open_profile_folder(&self.profile().id),
             "open-profile-folder" => self.open_profile_folder(arg),
@@ -259,6 +327,7 @@ impl App {
         self.import_check();
         self.check_update();
         self.run_args();
+        self.sync_link();
         let weak = self.ui.clone();
         let timer = slint::Timer::default();
         timer.start(slint::TimerMode::Repeated, Duration::from_secs(90), move || {
@@ -274,10 +343,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let paths = Paths::new(Paths::default_root());
     let _ = std::fs::create_dir_all(&paths.root);
-    let settings = Settings::load(&paths);
-    let profiles = Profiles::load(&paths);
-    let accounts = Accounts::load(&paths);
-    let models = Models::default();
+    let core = Core { http: Http::new(), ep: Endpoints::configured(), paths };
+    let app = App::build(ui.as_weak(), core, crate::cli::parse(std::env::args().skip(1)));
+    let models = &app.models;
     models.categories.set_vec(vec![
         crate::Command { id: "all".into(), title: "All categories".into(), detail: "".into() },
         crate::Command { id: "adventure".into(), title: "Adventure".into(), detail: "".into() },
@@ -313,36 +381,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.set_imports(ModelRc::from(models.imports.clone()));
     ui.set_tile(images::dot_tile(16));
     settings::install_backgrounds(&ui);
-    settings::apply_theme(&ui, &settings);
+    settings::apply_theme(&ui, &app.settings);
 
-    let shared = Rc::new(RefCell::new(App {
-        ui: ui.as_weak(),
-        core: Core { http: Http::new(), ep: Endpoints::configured(), paths },
-        settings,
-        profiles,
-        accounts,
-        models,
-        toast_serial: 0,
-        run: play::Run::Idle,
-        console: console::Console::default(),
-        signin: accounts::Signin::default(),
-        heads: accounts::Heads::default(),
-        mods: mods::Mods::default(),
-        packs: finder::Finder::default(),
-        javas: Vec::new(),
-        info: play::Info { online: -1, ..Default::default() },
-        version_filter: Default::default(),
-        import: Default::default(),
-        group_filter: String::new(),
-        sharing: false,
-        icons: icons::Icons::default(),
-        pending_world: String::new(),
-        args: crate::cli::parse(std::env::args().skip(1)),
-        update: None,
-        update_busy: false,
-        ticker: slint::Timer::default(),
-        timers: Vec::new(),
-    }));
+    let shared = Rc::new(RefCell::new(app));
     APP.with(|a| *a.borrow_mut() = Rc::downgrade(&shared));
     wire(&ui, &shared);
     shared.borrow_mut().startup();

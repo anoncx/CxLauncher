@@ -7,6 +7,7 @@ use crate::game::{self, Game, Options, Session};
 use crate::install::{self, Prepared, Request, Stage};
 use crate::mc::fabric;
 use crate::mc::loader::Loader;
+use crate::store::{Profile, Settings};
 use crate::sys::{duration, megabytes, now};
 use slint::{ComponentHandle, SharedString};
 use std::collections::HashMap;
@@ -18,7 +19,50 @@ use std::time::{Duration, Instant};
 pub enum Run {
     Idle,
     Preparing { progress: Arc<Progress>, stage: Stage, repair: bool },
-    Playing { game: Game, profile: String, started: Instant, stopping: bool, shown_secs: u64, ready: bool },
+    Playing { game: Game, profile: String, started: Instant, stopping: bool, shown_secs: u64, ready: Option<Ready> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ready {
+    Log,
+    Timer,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Once {
+    pub jvm_args: String,
+    pub server: String,
+    pub world: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Ended {
+    pub profile: String,
+    pub session: u64,
+    pub code: i32,
+    pub stopped: bool,
+    pub seconds: u64,
+}
+
+fn ready_by(lines: &[(game::Level, String)], seconds: u64) -> Option<Ready> {
+    if lines.iter().any(|(_, l)| game::window_ready(l)) {
+        Some(Ready::Log)
+    } else {
+        (seconds >= 25).then_some(Ready::Timer)
+    }
+}
+
+fn launch_options(settings: &Settings, profile: &Profile, once: &Once) -> Options {
+    Options {
+        memory: if profile.memory > 0 { profile.memory } else { settings.memory },
+        collector: settings.collector,
+        jvm_args: format!("{} {} {}", settings.jvm_args, profile.jvm_args, once.jvm_args),
+        width: settings.width,
+        height: settings.height,
+        fullscreen: settings.fullscreen,
+        server: if once.server.is_empty() { profile.server.clone() } else { once.server.clone() },
+        world: once.world.clone(),
+    }
 }
 
 #[derive(Default)]
@@ -54,6 +98,7 @@ impl App {
         }
         let account = self.active_account();
         if account.is_none() && !repair {
+            self.once = Once::default();
             self.signin_start();
             return;
         }
@@ -66,6 +111,7 @@ impl App {
         let threads = self.settings.threads as usize;
         let progress = Arc::new(Progress::default());
         self.info.error.clear();
+        self.failed = None;
         self.run = Run::Preparing { progress: progress.clone(), stage: Stage::Checking, repair };
         self.start_ticker();
         self.push_play();
@@ -100,7 +146,7 @@ impl App {
             let result = result.and_then(|prepared| {
                 if !profile.pre_launch.trim().is_empty() {
                     let vars = hooks::variables(&profile, &prepared.game_dir, &prepared.game);
-                    hooks::run_before(&profile.pre_launch, &vars, &prepared.game_dir)?;
+                    hooks::run_before(&profile.pre_launch, &vars, &prepared.game_dir, &|| progress.cancelled())?;
                 }
                 Ok(prepared)
             });
@@ -116,11 +162,16 @@ impl App {
     }
 
     fn prepared(&mut self, result: Result<Prepared, String>, account: Option<Account>) {
+        let once = std::mem::take(&mut self.once);
         let repair = matches!(self.run, Run::Preparing { repair: true, .. });
+        let cancelled = matches!(&self.run, Run::Preparing { progress, .. } if progress.cancelled());
         self.run = Run::Idle;
-        let prepared = match result {
+        let prepared = match result.and_then(|p| if cancelled { Err("cancelled".into()) } else { Ok(p) }) {
             Ok(p) => p,
             Err(e) => {
+                if !repair {
+                    self.failed = Some(self.console.session() + 1);
+                }
                 if e != "cancelled" {
                     self.info.error = e;
                 }
@@ -146,16 +197,7 @@ impl App {
         };
         let profile = self.profile();
         let session = Session { name: account.name.clone(), uuid: account.uuid.clone(), token: account.token.clone(), xuid: String::new(), offline: account.offline };
-        let options = Options {
-            memory: if profile.memory > 0 { profile.memory } else { self.settings.memory },
-            collector: self.settings.collector,
-            jvm_args: format!("{} {}", self.settings.jvm_args, profile.jvm_args),
-            width: self.settings.width,
-            height: self.settings.height,
-            fullscreen: self.settings.fullscreen,
-            server: profile.server.clone(),
-            world: std::mem::take(&mut self.pending_world),
-        };
+        let options = launch_options(&self.settings, &profile, &once);
         let args = game::arguments(&prepared, &session, &options);
         self.console.clear();
         let shown = crate::mc::args::redact(&args).join(" ");
@@ -179,10 +221,13 @@ impl App {
                     p.last_played = now();
                 }
                 self.profiles.save(&self.core.paths);
-                self.run = Run::Playing { game, profile: profile.id, started: Instant::now(), stopping: false, shown_secs: u64::MAX, ready: false };
+                self.run = Run::Playing { game, profile: profile.id, started: Instant::now(), stopping: false, shown_secs: u64::MAX, ready: None };
                 self.start_ticker();
             }
-            Err(e) => self.info.error = e,
+            Err(e) => {
+                self.failed = Some(self.console.session());
+                self.info.error = e;
+            }
         }
         self.push_profiles();
         self.push_play();
@@ -211,21 +256,22 @@ impl App {
         self.ticker.start(slint::TimerMode::Repeated, Duration::from_millis(100), || later(|app| app.tick()));
     }
 
-    fn tick(&mut self) {
+    pub(super) fn tick(&mut self) {
         match &mut self.run {
             Run::Idle => self.ticker.stop(),
             Run::Preparing { .. } => self.push_progress(),
             Run::Playing { game, started, shown_secs, ready, .. } => {
-                let lines = game.drain();
+                let mut lines = game.drain();
                 let ended = game.exited();
+                if ended.is_some() {
+                    lines.extend(game.last_lines());
+                }
                 let secs = started.elapsed().as_secs();
                 let tick_clock = secs != *shown_secs;
                 *shown_secs = secs;
-                let opened = !*ready && (secs >= 25 || lines.iter().any(|(_, l)| game::window_ready(l)));
-                if opened {
-                    *ready = true;
-                }
-                if opened {
+                let found = if ready.is_none() { ready_by(&lines, secs) } else { None };
+                if found.is_some() {
+                    *ready = found;
                     self.game_opened();
                 }
                 if !lines.is_empty() {
@@ -260,6 +306,7 @@ impl App {
             p.played += started.elapsed().as_secs();
         }
         self.profiles.save(&self.core.paths);
+        self.last = Some(Ended { profile: profile.clone(), session: self.console.session(), code, stopped: stopping, seconds: started.elapsed().as_secs() });
         self.run_post_exit(&profile, code);
         self.console.push(game::Level::Debug, format!("Minecraft closed with code {code}"));
         self.log_changed();
@@ -312,13 +359,13 @@ impl App {
             Run::Preparing { stage: Stage::Checking, .. } => 1,
             Run::Preparing { stage: Stage::Downloading, .. } => 2,
             Run::Preparing { stage: Stage::Starting, .. } => 3,
-            Run::Playing { ready: false, .. } => 3,
+            Run::Playing { ready: None, .. } => 3,
             Run::Playing { .. } => 4,
         };
         ui.set_state(state);
         match &self.run {
             Run::Preparing { .. } => self.push_progress(),
-            Run::Playing { ready, .. } => ui.set_detail(if *ready { SharedString::default() } else { "Starting Minecraft".into() }),
+            Run::Playing { ready, .. } => ui.set_detail(if ready.is_some() { SharedString::default() } else { "Starting Minecraft".into() }),
             Run::Idle => {
                 ui.set_progress(0.0);
                 ui.set_detail(SharedString::default());
@@ -428,6 +475,34 @@ impl App {
 
     pub fn shutdown(&mut self) {
         self.ticker.stop();
+        if let Some(link) = self.link.take() {
+            link.stop();
+        }
         self.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::{split_args, Level};
+
+    #[test]
+    fn tells_a_ready_line_from_the_timer() {
+        let line = |t: &str| vec![(Level::Info, t.to_string())];
+        assert_eq!(ready_by(&line("Sound engine started"), 3), Some(Ready::Log));
+        assert_eq!(ready_by(&line("Loading"), 25), Some(Ready::Timer));
+        assert_eq!(ready_by(&line("Loading"), 24), None);
+    }
+
+    #[test]
+    fn one_run_options_sit_on_top_of_the_profile() {
+        let settings = Settings { jvm_args: "-Da=1".into(), memory: 4096, ..Default::default() };
+        let profile = Profile { jvm_args: "-Db=2".into(), server: "home".into(), ..Default::default() };
+        let once = Once { jvm_args: "-Dc=3".into(), server: "test".into(), world: "New World".into() };
+        let o = launch_options(&settings, &profile, &once);
+        assert_eq!(split_args(&o.jvm_args), ["-Da=1", "-Db=2", "-Dc=3"]);
+        assert_eq!((o.server.as_str(), o.world.as_str(), o.memory), ("test", "New World", 4096));
+        assert_eq!(launch_options(&settings, &profile, &Once::default()).server, "home");
     }
 }
