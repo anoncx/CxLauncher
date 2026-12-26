@@ -359,6 +359,17 @@ mod launch {
         assert_eq!(std::fs::read(&lib).unwrap(), b"library bytes");
         assert_eq!(repaired.mods.len(), 1);
 
+        let build = |file: &str, game: &str| {
+            let path = work.join(file);
+            write_jar(&path, &[("fabric.mod.json", format!(r#"{{"id": "cxvisuals", "version": "dev+{game}", "depends": {{"minecraft": "~{game}"}}}}"#).as_bytes())]);
+            path
+        };
+        let with_local = |jar| install::prepare(&Request { local_client: Some(jar), java: None, ..request }, &progress, &|_| {}).unwrap().client.unwrap();
+        let other = with_local(build("dev-old.jar", "1.8.9"));
+        assert_eq!((other.version.as_str(), other.local), ("0.1.0+26.2", false));
+        let same = with_local(build("dev-same.jar", "26.2"));
+        assert_eq!((same.version.as_str(), same.local), ("dev+26.2", true));
+
         let vanilla = Profile { id: "plain".into(), name: "Plain".into(), vanilla: true, ..Default::default() };
         let plain = install::prepare(&Request { profile: &vanilla, local_client: None, java: None, ..request }, &progress, &|_| {}).unwrap();
         assert_eq!(plain.version.id, "26.2");

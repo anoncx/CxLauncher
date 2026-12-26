@@ -164,7 +164,8 @@ page. Downloads are verified against the size and SHA-256 in the manifest that e
 The launcher reads the release manifest from `https://visuals.cxiy.dev/v2/client` and the jar next to it, checks
 the size and SHA-1, and keeps the last good manifest for offline starts. Publish a new build with
 `cloud/publish-client.sh` in the CxVisuals repository. To try a local build, pick **Settings → CxVisuals → Local
-jar** and choose the jar from `build/libs`.
+jar** and choose the jar from `build/libs`. Only profiles on the Minecraft version of that jar use it, all others keep
+the cloud build.
 
 ## Privacy and data
 

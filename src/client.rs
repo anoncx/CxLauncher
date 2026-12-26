@@ -4,7 +4,7 @@ use crate::mc::{modmeta, Endpoints};
 use crate::net::Http;
 use crate::paths::Paths;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const GAME: &str = "26.3";
 pub const NAME: &str = "CxVisuals";
@@ -221,6 +221,11 @@ pub fn from_jar(jar: PathBuf) -> Result<Client, String> {
         job: None,
         local: true,
     })
+}
+
+pub fn local_build(jar: Option<&Path>, game: &str) -> Result<Option<Client>, String> {
+    let Some(jar) = jar else { return Ok(None) };
+    Ok(Some(from_jar(jar.to_path_buf())?).filter(|c| c.minecraft == game))
 }
 
 #[cfg(test)]

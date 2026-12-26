@@ -326,7 +326,7 @@ export component SettingsPage inherits Rectangle {
 
                     Row {
                         title: "Client build";
-                        detail: root.data.local ? root.data.local-jar : "Latest release from the CxVisuals cloud.";
+                        detail: root.data.local ? "Only for its own Minecraft version, others use the cloud. " + root.data.local-jar : "Latest release from the CxVisuals cloud.";
                         divider: false;
                         HorizontalLayout {
                             spacing: 8px;

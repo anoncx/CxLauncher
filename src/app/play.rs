@@ -11,7 +11,7 @@ use crate::store::{Profile, Settings};
 use crate::sys::{duration, megabytes, now};
 use slint::{ComponentHandle, SharedString};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -69,7 +69,6 @@ fn launch_options(settings: &Settings, profile: &Profile, once: &Once) -> Option
 pub struct Info {
     pub name: String,
     pub version: String,
-    pub client_game: String,
     pub latest: String,
     pub releases: Vec<String>,
     pub versions: Vec<profiles::VersionEntry>,
@@ -400,14 +399,13 @@ impl App {
         let local = self.settings.local_client.clone();
         let wanted = Some(self.profile().game.trim().to_string()).filter(|g| !g.is_empty()).unwrap_or_else(|| client::GAME.to_string());
         background(move || {
-            let found = if local.is_empty() {
-                client::manifest(&core.http, &core.ep, &core.paths, &wanted).map(|m| (m.name, m.version, m.minecraft, m.loader, m.notes))
-            } else {
-                client::from_jar(PathBuf::from(&local)).map(|c| (c.name, c.version, c.minecraft, c.loader, vec!["Local build".to_string()]))
+            let found = match client::local_build((!local.is_empty()).then(|| Path::new(&local)), &wanted) {
+                Ok(Some(c)) => Ok((c.name, c.version, c.minecraft, c.loader, vec!["Local build".to_string()])),
+                Ok(None) => client::manifest(&core.http, &core.ep, &core.paths, &wanted).map(|m| (m.name, m.version, m.minecraft, m.loader, m.notes)),
+                Err(e) => Err(e),
             };
             let (name, version, game, minimum, notes) = found.unwrap_or_default();
             let game = if game.is_empty() { client::GAME.to_string() } else { game };
-            let automatic = if local.is_empty() { client::GAME.to_string() } else { game.clone() };
             let loader = fabric::latest_loader(&core.http, &core.ep, &core.paths, Loader::Fabric, &game, minimum.as_deref()).unwrap_or_default();
             let manifest = crate::mc::meta::manifest(&core.http, &core.ep, &core.paths).unwrap_or_default();
             let releases: Vec<String> = manifest.releases().map(|v| v.id.clone()).collect();
@@ -416,7 +414,6 @@ impl App {
             later(move |app| {
                 app.info.name = name;
                 app.info.version = version;
-                app.info.client_game = automatic;
                 if !loader.is_empty() {
                     app.info.loaders.insert(game, loader);
                 }
@@ -433,7 +430,7 @@ impl App {
     pub fn game_of(&self, profile: &crate::store::Profile) -> String {
         let pick = |v: &str| Some(v.trim().to_string()).filter(|v| !v.is_empty());
         pick(&profile.game)
-            .or_else(|| if profile.uses_client() { pick(&self.info.client_game) } else { pick(&self.info.latest) })
+            .or_else(|| if profile.uses_client() { None } else { pick(&self.info.latest) })
             .unwrap_or_else(|| client::GAME.into())
     }
 

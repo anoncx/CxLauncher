@@ -143,10 +143,14 @@ pub fn prepare(req: &Request, progress: &Progress, stage: &dyn Fn(Stage)) -> Res
     stage(Stage::Checking);
     progress.reset();
 
-    let client = match (profile.uses_client(), &req.local_client) {
-        (false, _) => None,
-        (true, Some(jar)) => Some(client::from_jar(jar.clone())?),
-        (true, None) => Some(client::from_cloud(http, ep, paths, Some(profile.game.trim()).filter(|g| !g.is_empty()).unwrap_or(client::GAME))?),
+    let client = if profile.uses_client() {
+        let wanted = Some(profile.game.trim()).filter(|g| !g.is_empty()).unwrap_or(client::GAME);
+        match client::local_build(req.local_client.as_deref(), wanted)? {
+            Some(local) => Some(local),
+            None => Some(client::from_cloud(http, ep, paths, wanted)?),
+        }
+    } else {
+        None
     };
     let manifest = meta::manifest(http, ep, paths).ok();
     let latest = manifest.as_ref().map(|m| m.latest.release.clone()).unwrap_or_default();

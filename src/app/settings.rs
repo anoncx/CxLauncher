@@ -220,7 +220,7 @@ impl App {
                 Ok(c) => {
                     self.settings.local_client = path.to_string_lossy().into_owned();
                     self.save();
-                    self.toast(format!("Using local {} {}", c.name, c.version));
+                    self.toast(format!("Using local {} {} for Minecraft {}", c.name, c.version, c.minecraft));
                     self.load_client_info();
                 }
                 Err(e) => self.toast(e),

@@ -115,17 +115,15 @@ impl App {
         let current_icon = pictures.get(&current.id).cloned().flatten();
         ui.set_profile_has_icon(current_icon.is_some());
         ui.set_profile_icon(current_icon.unwrap_or_default());
-        let client = if self.info.client_game.is_empty() { crate::client::GAME.to_string() } else { self.info.client_game.clone() };
-        ui.set_client_game(client.as_str().into());
+        ui.set_client_game(crate::client::GAME.into());
         self.refresh_versions();
     }
 
     fn refresh_versions(&self) {
         let filter = &self.version_filter;
-        let client = if self.info.client_game.is_empty() { crate::client::GAME } else { &self.info.client_game };
         let mut versions = Vec::new();
         if filter.query.is_empty() {
-            versions.push(VersionItem { id: "".into(), title: "Automatic".into(), detail: format!("CxVisuals {client}, otherwise the latest release").into(), tag: "".into() });
+            versions.push(VersionItem { id: "".into(), title: "Automatic".into(), detail: format!("CxVisuals {}, otherwise the latest release", crate::client::GAME).into(), tag: "".into() });
         }
         versions.extend(self.info.versions.iter().filter(|v| filter.admits(v)).map(|v| VersionItem { id: v.id.as_str().into(), title: v.id.as_str().into(), detail: "".into(), tag: v.tag().into() }));
         self.models.versions.set_vec(versions);
